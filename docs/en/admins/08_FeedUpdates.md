@@ -17,7 +17,7 @@ containing a valid cron minute definition such as `13,43` (recommended) or `*/20
 Not passing the `CRON_MIN` environment variable – or setting it to empty string – will disable the cron daemon.
 
 ```sh
-docker run ... \
+docker run -d ... \
   -e CRON_MIN=13,43 \
   --name freshrss freshrss/freshrss:edge
 ```
@@ -76,4 +76,10 @@ Type=simple
 ExecStart=/usr/bin/php /usr/share/FreshRSS/app/actualize_script.php
 ```
 
-Finally, you need to enable the timer with `systemctl enable freshrss.timer` and reload the systemd configuration with `systemctl daemon-reload`.
+This command starts the timer immediately and enables it at boot.
+
+```sh
+sudo systemctl enable --now freshrss.timer
+```
+
+To see when the timer will next run, use `systemctl list-timers freshrss.timer`.

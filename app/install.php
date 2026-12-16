@@ -117,13 +117,18 @@ function saveStep2(): void {
 			) {
 				Minz_Session::_param('db_error', 'Missing parameters!');
 			} else {
-				Minz_Session::_params([
+				$dbParams = [
 					'db_base' => substr($_POST['base'], 0, 64),
 					'db_host' => $_POST['host'],
 					'db_user' => $_POST['user'],
 					'db_password' => $_POST['pass'],
 					'db_prefix' => substr($_POST['prefix'], 0, 16),
-				]);
+				];
+				if (!checkDbParameters($dbParams['db_host'], $dbParams['db_user'], $dbParams['db_base'], $dbParams['db_prefix'])) {
+					Minz_Session::_param('db_error', 'Invalid parameters!');
+					return;
+				}
+				Minz_Session::_params($dbParams);
 			}
 		}
 
@@ -737,7 +742,7 @@ function printStep5(): void {
 ?>
 	<p class="alert alert-error">
 		<span class="alert-head"><?= _t('gen.short.damn') ?></span>
-		<?= _t('install.missing_applied_migrations', DATA_PATH . '/applied_migrations.txt') ?>
+		<?= _t('install.missing_applied_migrations', INSTALLED_FILENAME) ?>
 	</p>
 <?php
 }
@@ -763,7 +768,7 @@ case 3:
 case 4:
 	break;
 case 5:
-	if (setupMigrations()) {
+	if (markInstalled()) {
 		header('Location: index.php');
 	}
 	break;

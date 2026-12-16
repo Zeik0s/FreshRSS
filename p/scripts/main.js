@@ -457,6 +457,11 @@ function loadLazyImages(rootElement) {
 	});
 }
 
+function focusArticleContent(new_active) {
+	// To ease navigation within article contents using the keyboard
+	new_active.querySelector('a.go_website')?.focus({ focusVisible: false, preventScroll: true });
+}
+
 function toggleContent(new_active, old_active, skipping) {
 	// If skipping, move current without activating or marking as read
 	if (!new_active) {
@@ -484,6 +489,7 @@ function toggleContent(new_active, old_active, skipping) {
 	if (old_active !== new_active) {
 		if (!skipping) {
 			new_active.classList.add('active');
+			focusArticleContent(new_active);
 		}
 		new_active.classList.add('current');
 		if (old_active) {
@@ -495,6 +501,9 @@ function toggleContent(new_active, old_active, skipping) {
 		}
 	} else {
 		new_active.classList.toggle('active');
+		if (!skipping && new_active.classList.contains('active')) {
+			focusArticleContent(new_active);	// Restore focus lost when the article was collapsed
+		}
 	}
 
 	const new_offsetTop = new_active.offsetTop;
@@ -1868,6 +1877,7 @@ async function loadDynamicTags(div) {
 
 // <actualize>
 let feeds_processed = 0;
+let commit_pending = false;	// Refreshed articles not committed yet
 let categories_processed = 0;
 let to_process = 0;
 
@@ -1892,6 +1902,14 @@ function refreshFeed(feeds, feeds_count) {
 			const req2 = new XMLHttpRequest();
 			req2.open('POST', './?c=feed&a=actualize&id=-1&ajax=1', true);
 			req2.onloadend = function (e) {
+				if (this.status != 200) {
+					feeds_processed = 0;	// Allow leaving the page, commit_pending keeps the retry
+					context.ajax_loading = false;
+					document.getElementById('actualizeProgress')?.remove();
+					closeNotification();	// An open notification, e.g. of no feeds to refresh, would hide the error
+					refreshUnreads();	// The articles may have been committed anyway, e.g. before a failing extension hook
+					return badAjax(this.status == 403);
+				}
 				delayedFunction(function () {
 					feeds_processed = 0; // New articles were committed, allow exiting the page without confirmation.
 					location.reload();
@@ -1914,13 +1932,23 @@ function refreshFeed(feeds, feeds_count) {
 }
 
 function refreshFeeds(json) {
-	feeds_processed = 0;
 	if (!json.feeds || json.feeds.length === 0) {
 		// Empty request to commit new articles
 		const req2 = new XMLHttpRequest();
 		req2.open('POST', './?c=feed&a=actualize&id=-1&ajax=1', true);
 		req2.onloadend = function (e) {
 			context.ajax_loading = false;
+			if (this.status != 200) {
+				document.getElementById('actualizeProgress')?.remove();
+				closeNotification();	// An open notification, e.g. of no feeds to refresh, would hide the error
+				refreshUnreads();	// The articles may have been committed anyway, e.g. before a failing extension hook
+				return badAjax(this.status == 403);
+			}
+			if (commit_pending) {
+				delayedFunction(function () {
+					location.reload();
+				});
+			}
 		};
 		req2.setRequestHeader('Content-Type', 'application/json; charset=utf-8');
 		req2.send(JSON.stringify({
@@ -1928,6 +1956,8 @@ function refreshFeeds(json) {
 			noCommit: 0,
 		}));
 	} else {
+		feeds_processed = 0;
+		commit_pending = true;
 		const feeds_count = json.feeds.length;
 		for (let i = context.nb_parallel_refresh; i > 0; i--) {
 			refreshFeed(json.feeds, feeds_count);
@@ -2005,7 +2035,7 @@ function init_actualize() {
 			if (!json) {
 				return badAjax(false);
 			}
-			if (auto && json.categories.length < 1 && json.feeds.length < 1) {
+			if (auto && !commit_pending && json.categories.length < 1 && json.feeds.length < 1) {
 				auto = false;
 				context.ajax_loading = false;
 				return false;

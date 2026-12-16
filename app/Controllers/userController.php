@@ -235,12 +235,18 @@ class FreshRSS_user_Controller extends FreshRSS_ActionController {
 				);
 			}
 
+			$token = Minz_Request::paramString('token');
+			if ($token !== FreshRSS_Context::userConf()->token && $newPasswordPlain === '' &&
+				FreshRSS_Auth::requestReauth(['c' => 'user', 'a' => 'profile'])) {
+				return;
+			}
+
 			$ok = self::updateUser(
 				Minz_User::name(),
 				$email,
 				$newPasswordPlain,	// Empty if passwordPlain didn’t match against the current password.
 				[
-					'token' => Minz_Request::paramString('token'),
+					'token' => $token,
 				]
 			);
 
@@ -709,7 +715,7 @@ class FreshRSS_user_Controller extends FreshRSS_ActionController {
 	 */
 	public function deleteAction(): void {
 		$username = Minz_Request::paramString('username');
-		$self_deletion = Minz_User::name() === $username;
+		$self_deletion = FreshRSS_Auth::hasAccess() && Minz_User::name() === $username;
 
 		if (!FreshRSS_Auth::hasAccess('admin') && !$self_deletion) {
 			Minz_Error::error(403);
