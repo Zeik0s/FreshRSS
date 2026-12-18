@@ -33,11 +33,17 @@ class FreshRSS_auth_Controller extends FreshRSS_ActionController {
 			$anon_refresh = Minz_Request::paramBoolean('anon_refresh');
 			$auth_type = Minz_Request::paramString('auth_type') ?: 'form';
 			$api_enabled = Minz_Request::paramBoolean('api_enabled');
+			if ($auth_type === 'oidc' && FreshRSS_Context::systemConf()->auth_type !== 'oidc' &&
+					!FreshRSS_OpenIDConnect::isConfigured()) {
+				Minz_Log::warning('OpenID Connect cannot be enabled: `oidc.provider_metadata_url` and `oidc.client_id` must be configured first!');
+				Minz_Request::bad(_t('feedback.conf.error'), [ 'c' => 'auth', 'a' => 'index' ]);
+				return;
+			}
 			if ($anon !== FreshRSS_Context::systemConf()->allow_anonymous ||
 				$auth_type !== FreshRSS_Context::systemConf()->auth_type ||
 				$anon_refresh !== FreshRSS_Context::systemConf()->allow_anonymous_refresh ||
 				$api_enabled !== FreshRSS_Context::systemConf()->api_enabled) {
-				if (in_array($auth_type, ['form', 'http_auth', 'none'], true)) {
+				if (in_array($auth_type, ['form', 'http_auth', 'oidc', 'none'], true)) {
 					FreshRSS_Context::systemConf()->auth_type = $auth_type;
 				} else {
 					FreshRSS_Context::systemConf()->auth_type = 'form';
@@ -84,6 +90,13 @@ class FreshRSS_auth_Controller extends FreshRSS_ActionController {
 						_t('feedback.access.denied'),
 						' [HTTP Remote-User=' . htmlspecialchars(FreshRSS_http_Util::httpAuthUser(onlyTrusted: false), ENT_NOQUOTES, 'UTF-8') .
 						' ; Remote IP address=' . Minz_Request::connectionRemoteAddress() . ']'
+					]
+				], false),
+			// An identity already refused by FreshRSS must not be sent back to the provider, to avoid redirection loops
+			'oidc' => FreshRSS_OpenIDConnect::sessionUser() === '' ? FreshRSS_OpenIDConnect::authorizeAndExit() : Minz_Error::error(403, [
+					'error' => [
+						_t('feedback.access.denied'),
+						' [OpenID Connect user=' . htmlspecialchars(FreshRSS_OpenIDConnect::sessionUser(), ENT_NOQUOTES, 'UTF-8') . ']'
 					]
 				], false),
 			'none' => Minz_Error::error(404),	// It should not happen!
@@ -145,11 +158,13 @@ class FreshRSS_auth_Controller extends FreshRSS_ActionController {
 			$username = Minz_Request::paramString('username');
 			$passwordPlain = Minz_Request::paramString('passwordPlain', plaintext: true, trim: false);
 			$ip_address = Minz_Request::connectionRemoteAddress();
+			// The client address last, e.g. for fail2ban: behind a reverse proxy, the connection is the one of the proxy
+			$client_ip_address = Minz_Request::clientRemoteAddress();
 			// Log only a valid user name, which cannot forge other parts of the line (e.g. `ip_address=` for fail2ban)
 			$log_username = FreshRSS_user_Controller::checkUsername($username) ? $username : '(invalid)';
 
 			if (!Minz_Session::paramBoolean('sessionOk')) {
-				Minz_Log::warning("Invalid session during login for user={$log_username}, ip_address={$ip_address}");
+				Minz_Log::warning("Invalid session during login for user={$log_username}, ip_address={$ip_address}, client_ip_address={$client_ip_address}");
 				self::loginFailed(403, _t('install.session.nok'));
 				return;
 			}
@@ -160,7 +175,7 @@ class FreshRSS_auth_Controller extends FreshRSS_ActionController {
 			$userConf = FreshRSS_user_Controller::checkUsername($username) && FreshRSS_user_Controller::userExists($username) ?
 				FreshRSS_UserConfiguration::getForUser($username) : null;
 			if ($userConf === null) {
-				Minz_Log::warning("Invalid user name for user={$log_username}, ip_address={$ip_address}");
+				Minz_Log::warning("Invalid user name for user={$log_username}, ip_address={$ip_address}, client_ip_address={$client_ip_address}");
 				self::loginFailed(403, _t('feedback.auth.login.invalid'));
 				return;
 			}
@@ -212,7 +227,7 @@ class FreshRSS_auth_Controller extends FreshRSS_ActionController {
 					showNotification: FreshRSS_Context::userConf()->good_notification_timeout > 0
 				);
 			} else {
-				Minz_Log::warning("Password mismatch for user={$username}, ip_address={$ip_address}");
+				Minz_Log::warning("Password mismatch for user={$username}, ip_address={$ip_address}, client_ip_address={$client_ip_address}");
 				self::loginFailed(403, _t('feedback.auth.login.invalid'));
 				return;
 			}
@@ -231,6 +246,10 @@ class FreshRSS_auth_Controller extends FreshRSS_ActionController {
 		$redirect = Minz_Url::unserialize(Minz_Request::paramString('r'));
 		if (!FreshRSS_Auth::needsReauth()) {
 			Minz_Request::forward($redirect, true);
+			return;
+		}
+		if (FreshRSS_Context::systemConf()->auth_type === 'oidc') {
+			FreshRSS_OpenIDConnect::authorizeAndExit(reauth: true);
 			return;
 		}
 		if (Minz_Request::isPost()) {
@@ -270,6 +289,11 @@ class FreshRSS_auth_Controller extends FreshRSS_ActionController {
 	 */
 	public function logoutAction(): void {
 		if (Minz_Request::isPost()) {
+			$end_session_url = '';
+			if (FreshRSS_Context::systemConf()->auth_type === 'oidc') {
+				$end_session_url = FreshRSS_Auth::hasAccess() ? FreshRSS_OpenIDConnect::endSessionUrl() : '';
+				FreshRSS_OpenIDConnect::clearSession();
+			}
 			invalidateHttpCache();
 			FreshRSS_Auth::removeAccess();
 			Minz_Session::_param('csrf', false);
@@ -277,6 +301,10 @@ class FreshRSS_auth_Controller extends FreshRSS_ActionController {
 				Minz_Session::regenerateID('FreshRSS');
 			} catch (RuntimeException $e) {
 				Minz_Log::error('Session could not be regenerated during logout! ' . $e->getMessage());
+			}
+			if ($end_session_url !== '') {
+				header('Location: ' . $end_session_url, response_code: 302);
+				exit;
 			}
 			Minz_Request::good(
 				_t('feedback.auth.logout.success'),
@@ -322,12 +350,12 @@ class FreshRSS_auth_Controller extends FreshRSS_ActionController {
 
 	public static function getLogoutUrl(): string {
 		if (($_SERVER['AUTH_TYPE'] ?? '') === 'openid-connect') {
+			# Legacy mod_auth_openidc management of logout, also when installed outside of our Docker image
 			$url_string = urlencode(Minz_Request::guessBaseUrl());
 			return './oidc/?logout=' . $url_string . '/';
 			# The trailing slash is necessary so that we don’t redirect to http://.
 			# https://bz.apache.org/bugzilla/show_bug.cgi?id=61355#c13
-		} else {
-			return _url('auth', 'logout');
 		}
+		return _url('auth', 'logout');
 	}
 }
