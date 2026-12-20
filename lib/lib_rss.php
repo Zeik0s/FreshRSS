@@ -107,6 +107,11 @@ function classAutoloader(string $class): void {
 		$base_dir = LIB_PATH . '/marienfressinaud/lib_opml/src/LibOpml/';
 		$relative_class_name = substr($class, strlen($prefix));
 		$include = $base_dir . str_replace('\\', '/', $relative_class_name) . '.php';
+	} elseif (str_starts_with($class, 'Firebase\\JWT\\')) {
+		$prefix = 'Firebase\\JWT\\';
+		$base_dir = LIB_PATH . '/firebase/php-jwt/src/';
+		$relative_class_name = substr($class, strlen($prefix));
+		$include = $base_dir . str_replace('\\', '/', $relative_class_name) . '.php';
 	} elseif (str_starts_with($class, 'PHPMailer\\PHPMailer\\')) {
 		$prefix = 'PHPMailer\\PHPMailer\\';
 		$base_dir = LIB_PATH . '/phpmailer/phpmailer/src/';
@@ -309,12 +314,10 @@ function timeago(int $timestamp, ?int $baseTimestamp = null): string {
 function html_only_entity_decode(?string $text): string {
 	/** @var array<string,string>|null $htmlEntitiesOnly */
 	static $htmlEntitiesOnly = null;
-	if ($htmlEntitiesOnly === null) {
-		$htmlEntitiesOnly = array_flip(array_diff(
-			get_html_translation_table(HTML_ENTITIES, ENT_NOQUOTES, 'UTF-8'),	//Decode HTML entities
-			get_html_translation_table(HTML_SPECIALCHARS, ENT_NOQUOTES, 'UTF-8')	//Preserve XML entities
-		));
-	}
+	$htmlEntitiesOnly ??= array_flip(array_diff(
+		get_html_translation_table(HTML_ENTITIES, ENT_NOQUOTES, 'UTF-8'),	//Decode HTML entities
+		get_html_translation_table(HTML_SPECIALCHARS, ENT_NOQUOTES, 'UTF-8')	//Preserve XML entities
+	));
 	return $text == null ? '' : strtr($text, $htmlEntitiesOnly);
 }
 
@@ -360,7 +363,7 @@ function cleanCache(int $hours = 720): void {
 }
 
 /**
- * Add native lazy loading by inserting a `loading="lazy"` attribute right after
+ * Add native lazy loading by inserting a `loading=lazy` attribute right after
  * the tag name of img/image/iframe elements that do not have one,
  * and use `data-original` attribute for video/track elements and their poster/src attributes.
  * @param string $content is the text we want to parse
@@ -368,7 +371,7 @@ function cleanCache(int $hours = 720): void {
 function lazyimg(string $content): string {
 	$content = preg_replace(
 		'/<((?:img|image|iframe)\b)(?![^>]{0,1000}\b(?:loading|data-original)=)([^>]{0,1000}+)>/i',
-		'<$1 loading="lazy"$2>',
+		'<$1 loading=lazy$2>',	// Do not use quotes around "lazy" to reduce risks of breaking HTML
 		$content
 	) ?? $content;
 

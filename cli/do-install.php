@@ -127,8 +127,8 @@ foreach ($values as $name => $value) {
 				}
 				break;
 			case 'auth_type':
-				if (!in_array($value, ['form', 'http_auth', 'none'], true)) {
-					fail('FreshRSS invalid authentication method! auth_type must be one of { form, http_auth, none }');
+				if (!in_array($value, ['form', 'http_auth', 'oidc', 'none'], true)) {
+					fail('FreshRSS invalid authentication method! auth_type must be one of { form, http_auth, oidc, none }');
 				}
 				break;
 		}
@@ -143,7 +143,7 @@ if ((!empty($config['base_url'])) && is_string($config['base_url']) && Minz_Requ
 if (!is_array($config['db'])) {
 	$config['db'] = [];
 }
-$config['db'] = array_merge($config['db'], array_filter($dbValues, static fn($value) => $value !== null));
+$config['db'] = array_merge($config['db'], array_filter($dbValues, static fn($value): bool => $value !== null));
 
 if (!is_string($config['db']['type'] ?? null)) {
 	$config['db']['type'] = '';

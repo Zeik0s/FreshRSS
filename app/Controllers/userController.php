@@ -21,7 +21,7 @@ class FreshRSS_user_Controller extends FreshRSS_ActionController {
 	 * @param string $email The address to validate
 	 * @return bool true if email is valid, else false
 	 */
-	private static function validateEmailAddress(string $email): bool {
+	public static function validateEmailAddress(string $email): bool {
 		$mailer = new PHPMailer\PHPMailer\PHPMailer();
 		$mailer->CharSet = 'utf-8';
 		$punyemail = $mailer->punyencodeAddress($email);
@@ -396,7 +396,7 @@ class FreshRSS_user_Controller extends FreshRSS_ActionController {
 				$userConfig['language'] = Minz_Translate::DEFAULT_LANGUAGE;
 			}
 
-			$ok &= !in_array(strtoupper($new_user_name), array_map('strtoupper', self::listUsers()), true);	//Not an existing user, case-insensitive
+			$ok &= !in_array(strtoupper($new_user_name), array_map(strtoupper(...), self::listUsers()), true);	//Not an existing user, case-insensitive
 
 			$configPath = join_path($homeDir, 'config.php');
 			$ok &= !file_exists($configPath);
@@ -577,7 +577,7 @@ class FreshRSS_user_Controller extends FreshRSS_ActionController {
 			$ok &= recursive_unlink($user_data);
 			$filenames = glob(PSHB_PATH . '/feeds/*/' . $username . '.txt');
 			if (!empty($filenames)) {
-				array_map('unlink', $filenames);
+				array_map(unlink(...), $filenames);
 			}
 		}
 		return (bool)$ok;
@@ -744,6 +744,9 @@ class FreshRSS_user_Controller extends FreshRSS_ActionController {
 
 			if ($ok && $self_deletion) {
 				FreshRSS_Auth::removeAccess();
+				if (FreshRSS_Context::systemConf()->auth_type === 'oidc') {
+					FreshRSS_OpenIDConnect::clearSession();
+				}
 				Minz_Session::_param('csrf', false);
 				$redirect_url = ['c' => 'index', 'a' => 'index'];
 			}
